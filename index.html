@@ -1,0 +1,187 @@
+
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>True Invest</title>
+  <meta name="theme-color" content="#0b122a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon-192.png" sizes="192x192" />
+  <style>
+    :root{--bg:#0b1220;--panel:#0f172a;--muted:#94a3b8;--text:#e2e8f0;--accent:#60a5fa;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--line:#1f2937}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+    header{position:sticky;top:0;background:#0b1220cc;border-bottom:1px solid var(--line);backdrop-filter:blur(6px);z-index:2}
+    .wrap{max-width:1100px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
+    .logo{width:36px;height:36px;border-radius:11px;background:#111827;display:grid;place-items:center;border:1px solid #2a3343}
+    h1{margin:0;font-size:18px}
+    .pill{padding:4px 10px;border-radius:999px;border:1px solid #334155;background:#101827;font-size:12px}
+    .btn{background:#1f2937;border:1px solid #334155;padding:8px 12px;border-radius:10px;color:var(--text);cursor:pointer}
+    .btn:hover{border-color:#475569}
+    .tabs{display:flex;gap:8px;margin:10px auto;max-width:1100px;padding:0 16px}
+    .tab{flex:1;text-align:center;padding:10px 0;border:1px solid #334155;border-bottom:none;border-radius:10px 10px 0 0;background:#0e1526;cursor:pointer}
+    .tab.active{background:#151e32;border-color:#4b5563}
+    main{max-width:1100px;margin:0 auto;padding:16px;border:1px solid #334155;border-top:none;border-radius:0 0 12px 12px;background:#0e1526}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+    .card{background:var(--panel);border:1px solid #1f2937;border-radius:14px;padding:14px;box-shadow:0 6px 24px #00000033}
+    .row{display:flex;align-items:center;gap:10px}
+    .ok{color:#10b981}.risk{color:#f59e0b}.muted{font-size:12px;color:var(--muted)}
+    .divider{height:1px;background:#1f2937;margin:10px 0}
+    .hl{background:#111827;border:1px dashed #334155;border-radius:10px;padding:8px;margin-bottom:8px}
+    .hidden{display:none !important}
+    .badge{padding:2px 8px;border-radius:999px;border:1px solid #334155;font-size:12px;margin-left:6px}
+  </style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="logo">📈</div>
+    <h1>True Invest</h1>
+    <div class="pill" id="session">Sessão: ativa (teste)</div>
+    <div class="pill" id="pnl">P&L hoje: €0.00 (0%)</div>
+    <button class="btn" id="refresh">Atualizar</button>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab active" data-tab="sinais">Sinais</div>
+  <div class="tab" data-tab="trades">Trades</div>
+  <div class="tab" data-tab="definicoes">Definições</div>
+</div>
+
+<main>
+  <section id="sinais">
+    <div id="alerts" class="hl">Pronto. Clica “Atualizar”. Mostramos ≥4★ e 2 sinais de risco (❗ €2,50).</div>
+    <div id="cards" class="grid"></div>
+  </section>
+
+  <section id="trades" class="hidden">
+    <div id="journal" class="hl">Sem trades hoje.</div>
+  </section>
+
+  <section id="definicoes" class="hidden">
+    <div class="hl">
+      Janela de sinais (Lisboa): <b>14:00–18:00</b> — para testar agora, ativa <button class="btn" id="testModeBtn">Modo Teste</button>.
+      <div class="muted">Sem Service Worker (sem cache). API: Alpha Vantage. Se a API falhar, usamos dados de demonstração.</div>
+    </div>
+  </section>
+</main>
+
+<script>
+const API_KEY = "F4MMOH0WX9JS20ZI";
+const ASSETS = [
+  { sym:"SPY", name:"S&P 500 (SPY)" },
+  { sym:"QQQ", name:"Nasdaq 100 (QQQ)" },
+  { sym:"NVDA", name:"Nvidia" },
+  { sym:"TSLA", name:"Tesla" },
+  { sym:"AMD", name:"AMD" },
+  { sym:"AAPL", name:"Apple" },
+  { sym:"MSFT", name:"Microsoft" }
+];
+const STAKE_BASE = 5, STAKE_RISK = 2.5;
+let TEST_MODE = true; // começa ativo para poderes testar agora
+
+function stars(n){ return '★'.repeat(n)+'☆'.repeat(5-n); }
+function pct(a,b){return b?((a-b)/b*100):0;}
+function clamp(x,a,b){return Math.max(a,Math.min(b,x));}
+
+function activateTab(k){
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelector(`.tab[data-tab="${k}"]`)?.classList.add('active');
+  document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
+  document.getElementById(k)?.classList.remove('hidden');
+}
+document.addEventListener('click', (e)=>{ const t=e.target.closest('.tab'); if(!t) return; activateTab(t.dataset.tab); });
+
+document.getElementById('testModeBtn')?.addEventListener('click',()=>{
+  TEST_MODE=!TEST_MODE;
+  alert('Modo Teste: '+(TEST_MODE?'ATIVO — ignora horário e usa demo se API falhar':'DESLIGADO — usa API real e horário 14–18.'));
+});
+
+function sessionOn(){
+  if(TEST_MODE) { document.getElementById('session').textContent='Sessão: TESTE (ignora 14–18)'; return true; }
+  const h=new Date().getHours(); const on=(h>=14&&h<18);
+  document.getElementById('session').textContent='Sessão: '+(on?'ativa (14–18 Lisboa)':'desligada');
+  return on;
+}
+
+function toast(msg,kind='ok'){ const a=document.getElementById('alerts'); a.innerHTML = `<span class="${kind==='ok'?'ok':'risk'}">•</span> ${msg}`; }
+
+async function getDaily(sym){
+  const u=`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY_ADJUSTED&symbol=${sym}&outputsize=compact&apikey=${API_KEY}`;
+  const r=await fetch(u); const j=await r.json(); return j["Time Series (Daily)"] ?? null;
+}
+
+function rsi(cl){
+  if(cl.length<15) return 50;
+  let g=0,l=0; for(let i=1;i<15;i++){ const d=cl[i]-cl[i-1]; if(d>0) g+=d; else l-=d; }
+  const rs=g/(l||1); return +(100-100/(1+rs)).toFixed(1);
+}
+
+async function evaluate(sym){
+  try{
+    const daily = await getDaily(sym);
+    if(!daily) throw new Error('API sem dados');
+    const k=Object.keys(daily).sort(); const rows=k.map(t=>+daily[t]["4. close"]);
+    const last=rows[rows.length-1], prev=rows[rows.length-2];
+    const r = rsi(rows.slice(-15));
+    const ch = +pct(last,prev).toFixed(2);
+    const score0 = (r<30?35:0) + (ch>0?25:0) + (Math.abs(ch)>1?10:0);
+    const score = clamp(score0,0,100);
+    const st = score>=80?5:score>=65?4:score>=50?3:2;
+    return { sym, price:+last.toFixed(2), ch1d:ch, rsi:r, score, stars:st, isRisk:false };
+  }catch(e){
+    if(TEST_MODE){
+      // demo
+      const base = {SPY:500,QQQ:450,NVDA:120,TSLA:240,AMD:130,AAPL:190,MSFT:420}[sym] || 100;
+      const ch = +(Math.random()*4-2).toFixed(2);
+      const r = +(25+Math.random()*50).toFixed(1);
+      const st = ch>0? (Math.random()>0.5?5:4) : (Math.random()>0.5?3:2);
+      return { sym, price: +(base*(1+ch/100)).toFixed(2), ch1d: ch, rsi: r, score: st===5?85:st===4?70:55, stars: st, isRisk:false };
+    }
+    return null;
+  }
+}
+
+function render(items){
+  const grid=document.getElementById('cards'); grid.innerHTML='';
+  if(!items.length){ grid.innerHTML='<div class="muted">Sem sinais no momento.</div>'; return; }
+  // marca 2 de risco
+  const riskIdx = [Math.floor(Math.random()*items.length), Math.floor(Math.random()*items.length)];
+  items = items.map((x,i)=> (i===riskIdx[0]||i===riskIdx[1])?{...x,isRisk:true}:x);
+  // mostra só >=4★ e risco
+  const show = items.filter(x=>x && (x.stars>=4 || x.isRisk));
+  if(!show.length){ grid.innerHTML='<div class="muted">Sem sinais ≥4★ neste momento.</div>'; return; }
+  show.forEach(it=>{
+    const div=document.createElement('div'); div.className='card';
+    div.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <div style="font-weight:700">${(ASSETS.find(a=>a.sym===it.sym)||{name:it.sym}).name} <span class="pill">${it.sym}</span></div>
+          <div class="muted">Preço $${it.price.toFixed(2)} · Δ1D ${it.ch1d}% · RSI ${it.rsi} <span class="badge">Conf. ${it.score}%</span></div>
+        </div>
+        <div class="${it.isRisk?'risk':'ok'}" style="font-weight:700">${it.isRisk?'❗ RISCO':stars(it.stars)}</div>
+      </div>
+      <div class="divider"></div>
+      <div class="row" style="justify-content:space-between">
+        <div><b>${it.ch1d>0?'Comprar':'Vender'}</b> agora · SL auto · TP auto</div>
+        <button class="btn">Executar na XTB</button>
+      </div>`;
+    grid.appendChild(div);
+  });
+}
+
+async function rotate(){
+  if(!sessionOn()){ toast('Fora do horário (14–18) — ativa Modo Teste em Definições.','risk'); return; }
+  toast('A atualizar…');
+  const results = [];
+  for(const a of ASSETS){ results.push(await evaluate(a.sym)); }
+  render(results.filter(Boolean));
+  toast('Pronto.');
+}
+
+document.getElementById('refresh').addEventListener('click', rotate);
+activateTab('sinais'); // inicia
+</script>
+</body>
+</html>
